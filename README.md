@@ -10,7 +10,7 @@ A lightweight collaborative document editor: create, rename, format, import, sha
 - **Rich text**: bold, italic, underline, strikethrough, H1–H3, bulleted and numbered lists, blockquote, code block, links.
 - **Import**: upload a `.txt` or `.md` file and it becomes a new editable document. Markdown headings, lists, bold/italic and links become real formatting; a leading `#` heading becomes the document title, otherwise the filename does. Limit: 1 MB per file.
 - **Sharing**: every document has one owner; the owner grants another seeded user **view** or **edit** access. The document list separates "Owned by me" from "Shared with me" and labels each document with your role.
-- **Persistence**: documents and sharing state are stored server-side in a JSON file, so a refresh (or a server restart) keeps content, formatting and access.
+- **Persistence**: documents and sharing state are stored server-side, so a refresh (or a server restart, or a different function instance) keeps content, formatting and access. Locally that is a JSON file; on Vercel it is Redis (Upstash) behind the same storage adapter, chosen from the environment at boot.
 - **Export**: any document can be downloaded as Markdown.
 
 Supported import types are stated in the UI (next to the Import button) and enforced on the server: `.txt`, `.md`, `.markdown`.
@@ -21,7 +21,7 @@ Supported import types are stated in the UI (next to the Import button) and enfo
 | --- | --- | --- |
 | Server | Node 20+ / Express 4 | Smallest thing that deploys anywhere, including a free host with no card |
 | Editor | Quill 2 (vendored in `public/vendor/`) | Mature rich-text editing; vendored so the app has no CDN dependency and works offline |
-| Storage | One JSON file (`data/db.json`) | Zero setup for a reviewer, inspectable, adequate for this scope |
+| Storage | One adapter, two backends (`src/store.js`): a JSON file locally, Upstash Redis over REST on Vercel | Zero setup for a reviewer, and a serverless host with a read-only filesystem still persists |
 | Client | Vanilla JS, no build step | `npm start` is the whole build; nothing to compile before review |
 | UI | Hand-written CSS with design tokens, Inter (vendored) | No framework, no utility-class build; the whole visual system is one readable file |
 | Auth | Seeded users + signed HTTP-only session cookie | Demonstrates real ownership/role logic without an identity provider |
@@ -51,6 +51,8 @@ Environment variables (all optional):
 | `PORT` | `3000` | HTTP port |
 | `DATA_FILE` | `data/db.json` | Where the JSON store lives |
 | `SESSION_SECRET` | dev-only value | HMAC key for session cookies. **Set this in production.** |
+| `KV_REST_API_URL` + `KV_REST_API_TOKEN` | none | Set by the Redis store attached to a Vercel project. When present the app uses Redis instead of the file. `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` work too. |
+| `DATA_BACKEND` | none | `file` forces the JSON store even when the KV variables exist; `kv` forces Redis |
 
 ## Seeded accounts
 
@@ -70,13 +72,15 @@ The store is seeded on first boot. To reset it, delete `data/db.json` and restar
 
 ```
 server.js              Express app, routes, validation, access checks (exports createApp for tests)
-src/store.js           JSON store: load, debounced atomic write, corrupt-file recovery
+api/index.js           Vercel function entry: the same Express app, exported as the handler
+vercel.json            Rewrites every path to that function and bundles public/ with it
+src/store.js           Storage adapter: JSON file (local) or Upstash Redis over REST (Vercel)
 src/auth.js            scrypt password hashing, HMAC session tokens
 src/seed.js            Seeded users and documents
 src/markdown.js        Markdown -> Quill delta import, delta -> Markdown export, previews
 src/multipart.js       Minimal multipart/form-data parser for the single-file upload
 public/                index.html, app.js, styles.css, vendored Quill
-test/                  API tests (sharing lifecycle, validation, import) and converter tests
+test/                  API tests (sharing lifecycle, validation, import), KV backend tests, converter tests
 scripts/shoot.mjs      Screenshot capture against a running server
 screenshots/           Product screenshots used in this README
 ```
@@ -111,12 +115,13 @@ Errors use `{ "error": { "code", "message" } }` with 400/401/403/404/409/413/415
 npm test
 ```
 
-Nine tests, no external services:
+Thirteen tests, no external services (the KV tests run against a fake Upstash REST server started inside the test):
 
 - **Sharing lifecycle** (`test/api.test.js`): create → edit with formatting → confirm a second user cannot see it → share as editor → the second user reads it with formatting intact and sees it under *Shared with me* → editor can edit but cannot delete or re-share → downgrade to viewer blocks writes → owner deletes.
 - **Validation and auth**: empty titles, malformed deltas, invalid roles, sharing with yourself, unauthenticated requests, wrong password.
 - **Import**: a Markdown upload becomes a document whose title comes from the filename and whose bold text and dash lists become real formatting, and the result persists.
 - **Unsupported uploads**: a `.pdf` is rejected with a message naming the supported types.
+- **The KV backend** (`test/kv.test.js`): seeds an empty database on first read, round-trips a write, sends the token as a bearer, proves a save lands before the response ends, proves a second instance (a cold start) reads what the first one wrote, refuses to overwrite a value it cannot parse, and checks the backend selection from the environment.
 - **Converter units** (`test/markdown.test.js`): headings/lists/inline marks, code fences, plain text, Markdown round trip, previews.
 
 ## Screenshots
@@ -146,24 +151,15 @@ BASE_URL=http://127.0.0.1:3000 node scripts/shoot.mjs   # needs puppeteer-core +
 
 ## Deployment
 
-The app is a single Node process with one writable data file, so any container host works.
+**Vercel** is the target this is built for: `api/index.js` exports the same Express app as a function, `vercel.json` rewrites every path to it, and documents live in Redis (Upstash, installed from the Vercel Marketplace) because a function's filesystem is read-only. Free, no card.
 
-### Render (free, no card)
-
-1. Push this repository to GitHub.
-2. In Render: **New → Blueprint**, pick the repository. `render.yaml` in the repo root defines the service (Node runtime, `npm start`, health check on `/healthz`).
-3. When prompted, set `SESSION_SECRET` to any long random string. Render generates `PORT` itself.
-4. First boot seeds the demo data automatically. The free instance sleeps after inactivity, so the first request after a pause takes a few seconds.
-
-If you prefer clicking over blueprints: **New → Web Service**, build command `npm install`, start command `npm start`, health check path `/healthz`.
-
-### Docker
+Import the repository into Vercel, add an Upstash Redis store from the project's **Storage** tab, confirm `KV_REST_API_URL` / `KV_REST_API_TOKEN` (or the `UPSTASH_REDIS_REST_*` pair) reached the environment, then redeploy so the function picks them up. `/healthz` reports which backend is live:
 
 ```bash
-docker build -t ajaia-docs .
-docker run -p 3000:3000 -e SESSION_SECRET=change-me -v "$PWD/data:/app/data" ajaia-docs
+curl https://<your-project>.vercel.app/healthz
+# {"ok":true,"backend":"kv","users":3,"documents":3}
 ```
 
-### Caveats on free hosting
+`DEPLOY.md` has the exact click path, the `vercel` CLI commands, the Render blueprint for a container host, and a Docker one-liner. Local development does not change: with no KV variables set, the app writes `data/db.json` exactly as before.
 
-Free tiers usually have an ephemeral filesystem. Documents live in `data/db.json`, so a redeploy or a restart on a fresh container resets the demo data to the seed. That is fine for a review build; see `ARCHITECTURE.md` for the swap to Postgres/SQLite.
+On a host with an ephemeral filesystem and no Redis, a redeploy or a restart resets the demo to the seeded documents. That is the one reason to attach the store.

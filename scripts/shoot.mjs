@@ -1,12 +1,13 @@
 /* Capture product screenshots with a real Chrome against a locally running server.
  * Usage: BASE_URL=http://127.0.0.1:3000 node scripts/shoot.mjs
+ *        OUT_DIR=/tmp/shots BASE_URL=... node scripts/shoot.mjs   # capture elsewhere
  */
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000';
-const OUT = path.resolve('screenshots');
+const OUT = path.resolve(process.env.OUT_DIR || 'screenshots');
 fs.mkdirSync(OUT, { recursive: true });
 
 fs.writeFileSync(
