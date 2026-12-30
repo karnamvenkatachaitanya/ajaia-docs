@@ -27,7 +27,7 @@ const UPLOAD_TYPES = new Map([
 export function createApp(options = {}) {
   const dataFile = options.dataFile || process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
   const sessionSecret = options.sessionSecret || process.env.SESSION_SECRET || 'dev-only-insecure-secret';
-  const store = createStore({ file: dataFile, seed: seedData });
+  const store = options.store || createStore({ file: dataFile, seed: seedData });
   const { data } = store;
 
   const app = express();
@@ -41,6 +41,36 @@ export function createApp(options = {}) {
 
   function fail(res, status, code, message, details) {
     return res.status(status).json({ error: { code, message, ...(details ? { details } : {}) } });
+  }
+
+  // ------------------------------------------------------- storage adapter
+  // The file backend keeps the data in this process, so a request needs nothing
+  // extra. The KV backend does not: each request pulls the current snapshot
+  // before it runs, and its writes have to land before the response ends,
+  // because a serverless function can freeze the moment it returns.
+  if (store.remote) {
+    app.use(['/api', '/healthz'], (req, res, next) => {
+      store.load().then(
+        () => {
+          const end = res.end;
+          let ended = false;
+          res.end = function endAfterFlush(...args) {
+            if (ended) return res;
+            ended = true;
+            store
+              .flush()
+              .catch((err) => console.error('[store] flush failed', err))
+              .then(() => end.apply(res, args));
+            return res;
+          };
+          next();
+        },
+        (err) => {
+          console.error('[store] load failed', err);
+          fail(res, 503, 'storage_unavailable', 'Could not reach the document store. Try again in a moment.');
+        }
+      );
+    });
   }
 
   // ---------------------------------------------------------------- auth
@@ -373,11 +403,22 @@ export function createApp(options = {}) {
 
   // --------------------------------------------------------------- health
   app.get('/healthz', (req, res) => {
-    res.json({ ok: true, users: data.users.length, documents: data.documents.length });
+    res.json({ ok: true, backend: store.backend, users: data.users.length, documents: data.documents.length });
   });
 
   // ---------------------------------------------------------------- static
-  app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+  // On Vercel the CDN serves public/ before the function is reached; this is
+  // the same files for local runs and any container host.
+  app.use(
+    express.static(path.join(__dirname, 'public'), {
+      extensions: ['html'],
+      setHeaders(res, filePath) {
+        if (/[\\/](vendor|fonts)[\\/]/.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
+      },
+    })
+  );
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
@@ -404,7 +445,7 @@ if (isMain) {
   const { app, store } = createApp();
   const port = Number(process.env.PORT || 3000);
   const server = app.listen(port, () => {
-    console.log(`Ajaia Docs listening on http://localhost:${port}`);
+    console.log(`Ajaia Docs listening on http://localhost:${port} (store: ${store.backend})`);
   });
   const shutdown = async (signal) => {
     console.log(`\n[server] ${signal} received, flushing store`);
@@ -414,6 +455,18 @@ if (isMain) {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+/**
+ * Vercel detects an Express entry point at the project root. This default export
+ * gives that detection a handler to call, while building the app on first use so
+ * that importing this module (as the tests and `api/index.js` do) never creates a
+ * second store or writes a data file.
+ */
+let detectedApp = null;
+export default function handler(req, res) {
+  detectedApp ??= createApp().app;
+  detectedApp(req, res);
 }
 
 export { hashPassword };
