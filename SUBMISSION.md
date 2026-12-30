@@ -6,7 +6,7 @@ Candidate: Karnam Venkata Chaitanya · venkatachaitanyakarnam@gmail.com
 
 | Item | Value |
 | --- | --- |
-| Live product URL | _pending deployment — the repository is Vercel-ready; see `DEPLOY.md` for the exact import → add Redis → redeploy steps_ |
+| Live product URL | https://ajaia-docs-one-kohl.vercel.app/ _(attach Upstash Redis in Vercel Storage + redeploy so `/healthz` reports `"backend":"kv"`)_ |
 | Walkthrough video (3–5 min) | _pending recording — script in `WALKTHROUGH_SCRIPT.md`_ |
 | Google Drive folder with all materials | _pending upload of this folder_ |
 
@@ -37,7 +37,7 @@ Run it:
 
 ```bash
 npm install && npm start     # http://localhost:3000
-npm test                     # 13 tests
+npm test                     # 15 tests
 ```
 
 ## What is working end to end
@@ -48,13 +48,15 @@ npm test                     # 13 tests
 - Sharing: one owner per document; the owner grants a seeded user **view** or **edit** access, changes the role, or removes access. "Owned by me" and "Shared with me" are separate sections with visible role badges. Access is enforced on the server: unshared documents return 404 to other users, editors cannot delete or re-share, viewers cannot write.
 - Persistence across refresh, server restart and function instance: documents, formatting and sharing state live server-side — a JSON file locally, Upstash Redis on Vercel — behind one storage adapter chosen from the environment at boot.
 - Export any document as Markdown.
-- Validation and error handling on every write path with specific messages surfaced as toasts (empty title, malformed delta, unsupported file type, file too large, duplicate share, wrong password, view-only write attempt).
-- 13 automated tests, including the full sharing lifecycle against the real HTTP API and the Redis backend exercised end to end against a fake Upstash server (cold-start read, write-before-response, unreadable value left alone).
-- A designed interface rather than a prototype: one type scale, one accent colour, Inter vendored locally, sidebar workspace navigation, row-based document list with previews and roles, first-run empty states, and a finished sharing dialog. Every screen was checked in a real browser at 1440×900.
+- Validation and error handling on every write path with specific messages surfaced as toasts (empty title, malformed delta, unsafe link protocol, unsupported file type, file too large, duplicate share, wrong password, view-only write attempt).
+- **Optimistic concurrency control**: every document carries a `version` number; saves send the last-seen version and the server returns `409 version_conflict` on a stale write, surfacing an inline **Reload latest / Overwrite** banner instead of silently overwriting a teammate's edit.
+- Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`), `Cache-Control: no-store` on `/api`, and safe URL validation for document links.
+- 15 automated tests, including the full sharing lifecycle, optimistic concurrency conflict detection, unsafe link rejection, security headers, and the Redis backend exercised end to end against a fake Upstash server.
+- Polished interaction details: custom styled delete confirmation modal (no `window.confirm`), drag-and-drop `.txt`/`.md` import on the workspace, live word/character/reading-time footer, collaborator count indicators on shared rows, one-click link copy in the Share modal, `Ctrl/Cmd+S` save & `Ctrl/Cmd+K` search shortcuts, flush-before-navigate autosave, dynamic tab titles, and accessible keyboard handling (Escape closes dialogs reliably).
 
 ## What is incomplete or partial
 
-- **No real-time collaboration.** No websockets, no presence, no conflict resolution. Two people editing one document overwrite each other, last write wins. This is the biggest gap and the one I would fix first.
+- **No real-time collaboration.** No websockets, no presence, no shared cursors. Concurrent saves are protected by optimistic concurrency (`409` conflict banner with Reload / Overwrite), not live CRDT merging.
 - **No version history / no undo across sessions.** Undo works within a session only.
 - **Auth is seeded and demo-grade.** Three fixed users, one shared password, no sign-up, no password reset, no rate limiting on login.
 - **No link-based sharing** (only user-to-user), no comment-only role, no per-document expiry.
@@ -66,10 +68,9 @@ npm test                     # 13 tests
 
 ## What another 2–4 hours would add, in order
 
-1. **Optimistic concurrency (45 min).** A `version` on every document; a save with a stale version returns 409 and the client offers "reload" or "overwrite". Removes the worst multi-user failure for very little code, and I would add the test that proves it.
-2. **Real-time presence and co-editing (90 min).** Yjs + websockets with the maintained Quill binding; "2 people viewing" indicators first, then shared cursors.
-3. **Version history (45 min).** Append a snapshot per save (capped), with a restore action and a simple diff view.
-4. **A production data layer (30 min).** One Redis key per document instead of one value for the whole dataset, plus optimistic concurrency so two writers cannot clobber each other.
-5. **Hardening (30 min).** Rate limiting on login and import, structured request logging, `helmet`-style headers, and a CI workflow that runs `npm test` on push.
+1. **Real-time presence and co-editing (90 min).** Yjs + websockets with the maintained Quill binding; "2 people viewing" indicators first, then shared cursors.
+2. **Version history (45 min).** Append a snapshot per save (capped), with a restore action and a simple diff view.
+3. **A production data layer (30 min).** One Redis key per document (or Postgres) instead of one value for the whole dataset, so concurrent writes never contend on the same key.
+4. **Hardening (30 min).** Rate limiting on login and import, structured request logging, and a CI workflow that runs `npm test` on push.
 
 Stretch items from the brief that are cheapest after that: role-based permissions beyond viewer/editor (comment-only), and PDF export via the browser's print stylesheet.

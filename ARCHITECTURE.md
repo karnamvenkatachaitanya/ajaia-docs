@@ -43,8 +43,8 @@ The visual layer is hand-written CSS with tokens (`public/styles.css`): one type
 
 ## Intentional cuts
 
-- **Real-time co-editing.** No CRDT/OT, no websockets, no presence indicators. This is the largest honest gap: two people editing the same document will overwrite each other (last write wins per save). A "someone else is editing" poll would be the cheapest first step.
-- **Autosave is per-client, last-write-wins.** No conflict detection, no version history, no undo across sessions. On Redis the whole dataset is one value written whole per save, so concurrent saves across function instances also resolve last-write-wins.
+- **Real-time co-editing.** No CRDT/OT, no websockets, no presence indicators. Concurrent edits are caught by optimistic concurrency (`version` check → `409 version_conflict` with Reload / Overwrite), rather than merged live. A "someone else is editing" poll would be the cheapest next step.
+- **No version history or undo across sessions.** On Redis the whole dataset is still one value written whole per save; concurrent writers are flagged on stale `version`, though simultaneous writes inside the same millisecond remain last-write-wins at the storage key level.
 - **No permissions beyond viewer/editor.** No comment-only role, no link sharing, no per-document expiry.
 - **No pagination, no search on the server.** The document list is fetched whole and filtered in the browser; fine for tens of documents, not for thousands.
 - **No upload of `.docx` or attachments.** Deliberately limited to `.txt`/`.md`, stated in the UI and README, because a real `.docx` pipeline is a day of work on its own.
@@ -53,7 +53,7 @@ The visual layer is hand-written CSS with tokens (`public/styles.css`): one type
 ## If this grew
 
 1. Replace the single Redis value with one key per document (or Postgres) so two writers never touch the same key, and add an index on `owner_id`/`collaborator`.
-2. Add optimistic concurrency: every save sends the document `version`; a mismatch returns 409 and the client offers "reload" or "overwrite". This is a small change that fixes the worst multi-user failure.
-3. Real-time presence and co-editing with Yjs over websockets, since Quill has a maintained Yjs binding.
+2. Real-time presence and co-editing with Yjs over websockets, since Quill has a maintained Yjs binding.
+3. Version history with capped snapshots, restore, and a simple diff view.
 4. Split the client into modules once it passes ~1,000 lines; today it is one file on purpose.
 5. Add rate limiting on `/api/login` and `/api/import`, and structured request logging.

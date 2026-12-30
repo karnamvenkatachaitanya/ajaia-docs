@@ -3,7 +3,7 @@
 Record with Loom or a screen recorder, unlisted. Keep it to one take if you can; the structure below is roughly 4 minutes. Have two browser windows ready: one signed in as Alice, one as Bob.
 
 ## 0:00 — What it is (20s)
-"This is Ajaia Docs, a lightweight collaborative editor. Node and Express on the server, Quill in the browser, a JSON file store. Two runtime dependencies, no build step. It's live at the URL in the submission."
+"This is Ajaia Docs, a lightweight collaborative editor. Node and Express on the server, Quill in the browser, with a small storage adapter — a JSON file locally and Upstash Redis on Vercel. Two runtime dependencies, no build step. It's live at the URL in the submission."
 
 ## 0:20 — Sign in and the document list (30s)
 Show the sign-in screen: "Three seeded accounts, one demo password, because identity isn't the interesting part of this brief."
@@ -22,7 +22,7 @@ Pause on the "All changes saved" indicator. Then **reload the page** and show th
 
 ## 1:50 — Import (30s)
 Back to the document list, click **Import file**, choose a `.md` file.
-"Import supports .txt and .md, one megabyte, and that limit is stated next to the button and enforced on the server. Markdown headings, lists and bold become real formatting, and the title comes from the filename."
+"Import supports .txt and .md, one megabyte, and that limit is stated next to the button and enforced on the server. Markdown headings, lists and bold become real formatting, and a leading `#` heading becomes the title — otherwise the filename does."
 Show the imported document.
 
 ## 2:20 — Sharing, both sides (60s)
@@ -33,10 +33,10 @@ Then sign in as Alice and open Bob's "Design review" document: the view-only ban
 
 ## 3:20 — AI workflow (45s)
 "Most of the first draft of this code was AI-generated, and that's the point of the role. Three things I changed: I dropped the upload middleware and a Markdown library in favour of about 200 lines of tested conversion code, because two dependencies is a smaller surface than five. I vendored Quill instead of loading it from a CDN. And I fixed two bugs that only showed up when I looked at the product: previews concatenating headings into body text, and Markdown import producing empty paragraph gaps."
-"Verification: nine automated tests, including the whole sharing lifecycle against the real HTTP API, plus a scripted browser run that types into the editor, waits for the save, reloads, and fails if the text is gone."
+"Verification: fifteen automated tests, including the whole sharing lifecycle against the real HTTP API, optimistic concurrency conflict detection (409), unsafe link rejection, security headers, and the Redis backend tested against a fake Upstash server, plus a scripted browser run that types into the editor, waits for the save, reloads, and fails if the text is gone."
 
 ## 4:05 — What I cut and what's next (30s)
-"Deliberately cut: real-time co-editing, version history, link sharing, docx import, pagination. Real-time is the big one — two people editing today overwrite each other, last write wins. With another two hours I'd add optimistic concurrency first: a version on every save, 409 on a stale write, and the client offers reload or overwrite. That fixes the worst multi-user failure for very little code. Then Yjs for real co-editing, then a Postgres adapter so deploys survive restarts."
+"Deliberately cut: real-time co-editing, version history, link sharing, docx import, pagination. Real-time is the big one — I already added optimistic concurrency (a version on every save, 409 on a stale write, and an inline Reload / Overwrite banner) so two people can't silently overwrite each other. With another two hours I'd add Yjs for real co-editing, version snapshots, and one Redis key per document (or Postgres) so concurrent writers never touch the same key."
 
 ## Close
 "README has setup, API and screenshots; ARCHITECTURE has the tradeoffs; SUBMISSION lists exactly what's done and what isn't."

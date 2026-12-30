@@ -6,10 +6,10 @@ A lightweight collaborative document editor: create, rename, format, import, sha
 
 ## What it does
 
-- **Documents**: create, rename inline, edit with rich text, autosave, reopen after a refresh.
-- **Rich text**: bold, italic, underline, strikethrough, H1–H3, bulleted and numbered lists, blockquote, code block, links.
-- **Import**: upload a `.txt` or `.md` file and it becomes a new editable document. Markdown headings, lists, bold/italic and links become real formatting; a leading `#` heading becomes the document title, otherwise the filename does. Limit: 1 MB per file.
-- **Sharing**: every document has one owner; the owner grants another seeded user **view** or **edit** access. The document list separates "Owned by me" from "Shared with me" and labels each document with your role.
+- **Documents**: create, rename inline, edit with rich text, autosave (with optimistic concurrency conflict detection), reopen after a refresh. Live word/character count and reading time in the editor footer.
+- **Rich text**: bold, italic, underline, strikethrough, H1–H3, bulleted and numbered lists, blockquote, code block, links (validated against safe `http`/`https`/`mailto`/relative protocols).
+- **Import**: upload or drag-and-drop a `.txt` or `.md` file and it becomes a new editable document. Markdown headings, lists, bold/italic and links become real formatting; a leading `#` heading becomes the document title, otherwise the filename does. Limit: 1 MB per file.
+- **Sharing**: every document has one owner; the owner grants another seeded user **view** or **edit** access, with one-click link copying. The document list separates "Owned by me" from "Shared with me", labels each document with your role, and shows collaborator counts on shared documents you own.
 - **Persistence**: documents and sharing state are stored server-side, so a refresh (or a server restart, or a different function instance) keeps content, formatting and access. Locally that is a JSON file; on Vercel it is Redis (Upstash) behind the same storage adapter, chosen from the environment at boot.
 - **Export**: any document can be downloaded as Markdown.
 
@@ -115,9 +115,10 @@ Errors use `{ "error": { "code", "message" } }` with 400/401/403/404/409/413/415
 npm test
 ```
 
-Thirteen tests, no external services (the KV tests run against a fake Upstash REST server started inside the test):
+Fifteen tests, no external services (the KV tests run against a fake Upstash REST server started inside the test):
 
 - **Sharing lifecycle** (`test/api.test.js`): create → edit with formatting → confirm a second user cannot see it → share as editor → the second user reads it with formatting intact and sees it under *Shared with me* → editor can edit but cannot delete or re-share → downgrade to viewer blocks writes → owner deletes.
+- **Optimistic concurrency & hardening** (`test/api.test.js`): stale `version` writes return `409 version_conflict` with current version metadata; `javascript:` links are rejected; `X-Content-Type-Options`, `X-Frame-Options`, and `Cache-Control: no-store` headers are verified.
 - **Validation and auth**: empty titles, malformed deltas, invalid roles, sharing with yourself, unauthenticated requests, wrong password.
 - **Import**: a Markdown upload becomes a document whose title comes from the filename and whose bold text and dash lists become real formatting, and the result persists.
 - **Unsupported uploads**: a `.pdf` is rejected with a message naming the supported types.

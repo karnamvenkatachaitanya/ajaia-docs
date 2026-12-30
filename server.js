@@ -33,6 +33,17 @@ export function createApp(options = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 
@@ -147,6 +158,7 @@ export function createApp(options = {}) {
       id: doc.id,
       title: doc.title,
       role,
+      version: doc.version ?? 1,
       owner: publicUser(owner),
       updatedAt: doc.updatedAt,
       updatedBy: publicUser(lastEditor),
@@ -178,6 +190,19 @@ export function createApp(options = {}) {
     return { title };
   }
 
+  function isSafeLink(raw) {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith('/') || trimmed.startsWith('#')) return true;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
+    } catch {
+      return false;
+    }
+  }
+
   function validateDelta(value) {
     if (!value || typeof value !== 'object' || !Array.isArray(value.ops)) {
       return { error: 'Document content must be a Quill delta with an ops array.' };
@@ -188,6 +213,9 @@ export function createApp(options = {}) {
       }
       if (typeof op.insert !== 'string' && typeof op.insert !== 'object') {
         return { error: 'Delta inserts must be text or embeds.' };
+      }
+      if (op.attributes?.link !== undefined && !isSafeLink(op.attributes.link)) {
+        return { error: 'Links must use http, https, mailto, or a relative path.' };
       }
     }
     if (Buffer.byteLength(JSON.stringify(value)) > LIMITS.deltaBytes) {
@@ -244,6 +272,7 @@ export function createApp(options = {}) {
     const doc = {
       id: `d_${crypto.randomUUID()}`,
       title,
+      version: 1,
       ownerId: req.user.id,
       createdAt: now,
       updatedAt: now,
@@ -264,6 +293,22 @@ export function createApp(options = {}) {
   app.patch('/api/documents/:id', requireUser, (req, res) => {
     if (!loadDoc(req, res, 'write')) return;
     const body = req.body || {};
+    const currentVersion = req.doc.version ?? 1;
+    if (body.version !== undefined) {
+      if (!Number.isInteger(body.version) || body.version < 1) {
+        return fail(res, 400, 'invalid_version', 'Document version must be a positive integer.');
+      }
+      if (body.version !== currentVersion) {
+        const editor = findUser(req.doc.updatedBy);
+        return fail(
+          res,
+          409,
+          'version_conflict',
+          `${editor?.name || 'Someone else'} updated this document. Reload to see their changes or overwrite them.`,
+          { currentVersion, updatedBy: publicUser(editor), updatedAt: req.doc.updatedAt }
+        );
+      }
+    }
     let changed = false;
 
     if (body.title !== undefined) {
@@ -280,6 +325,7 @@ export function createApp(options = {}) {
     }
     if (!changed) return fail(res, 400, 'nothing_to_update', 'Provide a title or delta to update.');
 
+    req.doc.version = currentVersion + 1;
     req.doc.updatedAt = new Date().toISOString();
     req.doc.updatedBy = req.user.id;
     store.save();
@@ -380,6 +426,7 @@ export function createApp(options = {}) {
     const doc = {
       id: `d_${crypto.randomUUID()}`,
       title: title.slice(0, LIMITS.title),
+      version: 1,
       ownerId: req.user.id,
       createdAt: now,
       updatedAt: now,
