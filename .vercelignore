@@ -1,0 +1,8 @@
+# Local runtime state and review artefacts: not part of the deployment.
+data/
+screenshots/
+scripts/
+test/
+*.zip
+.env
+.env.local
